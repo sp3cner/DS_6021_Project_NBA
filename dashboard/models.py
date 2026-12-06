@@ -266,7 +266,7 @@ class WinProbModel:
 # ----------------------------------------------------------------------------------------------
 # Win totals linear regression (final_project_predictive_modeling.ipynb)
 # ----------------------------------------------------------------------------------------------
-LINREG_FEATURES = ["sos", "pace", "net_rating", "age", "mov"]
+LINREG_FEATURES = ["sos", "pace", "net_rating", "age"]
 
 
 def fit_win_totals():
@@ -400,7 +400,7 @@ def position_vs_archetype(reg):
 
 
 def linreg_diagnostics():
-    """Assumption checks for the win-totals OLS + one tracked alternative (drop the collinear predictor)."""
+    """Assumption checks for the win-totals OLS + tracked alternatives (incl. the earlier 5-predictor version with MOV)."""
     from scipy import stats
     from statsmodels.stats.outliers_influence import variance_inflation_factor
     d = pd.read_csv(LINREG_CSV)
@@ -416,10 +416,13 @@ def linreg_diagnostics():
     from statsmodels.stats.diagnostic import het_breuschpagan
     bp_p = het_breuschpagan(resid, Xc)[1]
 
+    X_train_all = d.loc[X_train.index]
+    X_test_all = d.loc[X_test.index]
     rows = []
-    for name, feats in [("Notebook model (5 predictors)", LINREG_FEATURES),
-                        ("Drop MOV (collinear with net rating)", [f for f in LINREG_FEATURES if f != "mov"]),
+    for name, feats in [("Earlier version: + MOV (5 predictors)", LINREG_FEATURES + ["mov"]),
+                        ("Final model (4 predictors)", LINREG_FEATURES),
                         ("Net rating only", ["net_rating"])]:
+        X_train, X_test = X_train_all, X_test_all
         m = sm.OLS(y_train, sm.add_constant(X_train[feats])).fit()
         p = m.predict(sm.add_constant(X_test[feats]))
         rows.append({"Model": name, "Predictors": len(feats), "Adj. R² (train)": m.rsquared_adj,

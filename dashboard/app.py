@@ -150,7 +150,7 @@ def page_overview():
     a, b, c = st.columns(3)
     with a:
         st.markdown(f"""<div class="card"><h4>1 · Win totals (linear regression)</h4>
-        <p>OLS on strength of schedule, pace, net rating, age and margin of victory for 150 team-seasons (2021-22 → 2025-26).</p>
+        <p>OLS on strength of schedule, pace, net rating and age for 150 team-seasons (2021-22 → 2025-26).</p>
         <ul><li>Test R² <b>{wt_perf.loc['R²','Test']:.3f}</b></li>
         <li>Test MAE <b>{wt_perf.loc['MAE','Test']:.1f} wins</b></li></ul></div>""", unsafe_allow_html=True)
     with b:
@@ -210,9 +210,9 @@ def tab_win_totals():
         st.markdown("**OLS coefficients** (wins per 1-unit change)")
         st.dataframe(show.style.format({"coef": "{:+.3f}", "std_err": "{:.3f}", "p_value": "{:.3f}"}),
                      width="stretch")
-        st.caption("Net rating and margin of victory are almost perfectly correlated (r ≈ 1.00), so their individual "
-                   "coefficients split one effect and their signs/p-values shouldn't be read alone. See the "
-                   "assumption checks below.")
+        st.caption("Net rating carries almost all of the signal: each +1 point of net rating is worth about "
+                   f"{coefs.loc['net_rating','coef']:.1f} wins. Margin of victory was dropped because it is almost perfectly "
+                   "correlated with net rating (r ≈ 1.00); see the assumption checks below.")
 
     fig = px.imshow(corr.round(2), text_auto=".2f", color_continuous_scale="RdBu_r", zmin=-1, zmax=1,
                     aspect="auto", title="Correlation matrix used to screen predictors for multicollinearity")
@@ -245,9 +245,10 @@ def tab_win_totals():
     st.dataframe(dg["alternatives"].style.format({"Adj. R² (train)": "{:.3f}", "Test R²": "{:.3f}",
                                                  "Test MAE (wins)": "{:.2f}", "Max VIF": "{:,.1f}"}),
                  hide_index=True, width="stretch")
-    takeaway(f"Residuals look normal with constant variance, and the relationship is linear. The one violated assumption is "
-             f"<b>multicollinearity</b>: net rating and MOV have VIFs near {dg['vif'].max():,.0f}. Dropping MOV brings every VIF under 2 "
-             f"with almost the same accuracy, so predictions hold up, but the coefficients should be read from the 4-predictor model.")
+    takeaway(f"Residuals look normal with constant variance, and the relationship is linear. An earlier version also included "
+             f"margin of victory (MOV), which pushed VIFs above 2,500 because MOV and net rating measure almost the same thing. "
+             f"The final model drops MOV: every VIF is now {dg['vif'].max():.1f} or lower, accuracy is nearly unchanged, and the "
+             f"coefficients can be interpreted.")
 
 
 def tab_win_prob():
@@ -424,7 +425,7 @@ def page_models():
         rows = []
         for r_ in dg["alternatives"].itertuples():
             rows.append(["Win totals", "Linear regression (OLS)", r_.Model, "80/20 split", f"R² {r_[4]:.3f} · MAE {r_[5]:.2f} W",
-                         "✅ kept for predictions" if r_.Predictors == 5 else ("✅ kept for interpretation" if r_.Predictors == 4 else "")])
+                         "✅ final model" if r_.Predictors == 4 else ("dropped: multicollinearity" if r_.Predictors == 5 else "simpler baseline")])
         for r_ in scores.itertuples():
             kept = "✅ best" if (r_.Model == "Ridge" and r_.Features.startswith("Four")) else ""
             rows.append(["Win %", r_.Model, r_.Features, "Train ≤2024 / test 2025-26 + LOSO",
@@ -690,7 +691,7 @@ def page_data():
         ["Team stats: base, opponent, advanced, four factors, scoring (5 CSVs)", "NBA.com stats via R",
          "team_id + season + season_type", f"{inv['teams_raw']:,}", "Four factors and efficiency for win models"],
         ["Team advanced stats + playoffs (`season_21_25_as.csv`)", "BoxScore Lab free season CSVs",
-         "team_name + season", f"{inv['linreg_rows']:,}", "SOS, pace, net rating, age, MOV for win totals"],
+         "team_name + season", f"{inv['linreg_rows']:,}", "SOS, pace, net rating, age for win totals"],
         ["Starting lineups + individual starters (2 CSVs)", "ESPN game box scores via R",
          "game_id + team; player name + season", f"{inv['lineups_raw']:,} / {inv['starters_raw']:,}", "Which archetypes each team started"],
     ], columns=["Dataset", "Source", "Join keys", "Raw rows", "Why we used it"]), hide_index=True, width="stretch")
@@ -805,7 +806,7 @@ def page_conclusions():
                 "front office could do with it.")
     rows = [
         ("1 · Win totals are very predictable from season-level efficiency",
-         "Linear regression explains about 93% of the variance in wins on unseen teams (±2 wins). Net rating alone gets most of the way, "
+         "Linear regression explains about 91% of the variance in wins on unseen teams (±2 wins). Net rating alone gets most of the way, "
          "so point differential per 100 possessions is the number to watch.",
          "Judge a team mid-season by net rating, not record. It's a better guide to where the team will finish."),
         ("2 · Shooting efficiency is the factor that matters most",
@@ -831,7 +832,7 @@ def page_conclusions():
         "- **Season-level data** can't see injuries, trades mid-season or opponent strength in individual games.\n"
         "- **Small samples for team models:** 150–300 team-seasons; that's why the simplest regularized model won.\n"
         "- **Clusters overlap** (silhouette 0.15): archetypes are useful labels on a continuum, and some stars (Giannis, Jokić) sit between them.\n"
-        "- **Multicollinearity** in the 5-predictor win-totals model: use the 4-predictor version to interpret coefficients.")
+        "- **Few predictors matter** in the win-totals model: net rating does almost all the work, so SOS, pace and age add little.")
     st.markdown("### Next steps")
     st.markdown("- Predict next season's wins from this season's roster archetypes (a true forecast).\n"
                 "- Game-level win probability using both teams' lineups.\n"
