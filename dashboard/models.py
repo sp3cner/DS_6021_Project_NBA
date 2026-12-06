@@ -1,4 +1,4 @@
-"""AI-ASSISTED CODE: written with Claude (Anthropic) in Claude Code by porting our notebooks.
+"""AI-ASSISTED CODE: written partially with Claude (Anthropic) in Claude Code
 
 Rebuilds every model from the project notebooks so the dashboard always matches the repo data.
 

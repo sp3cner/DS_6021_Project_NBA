@@ -9,7 +9,7 @@ so it stays in sync when the data or notebooks change.
 
 Pages: Overview · Data & Exploration · Models & Performance · Team Explorer · Player Explorer · Win Probability Lab · Conclusions
 
-**AI-assisted code:** everything in `dashboard/` was written with Claude (Anthropic) in Claude Code. It was tested by
+**AI-assisted code:** `dashboard/` was partially written with Claude (Anthropic) in Claude Code. It was tested by
 checking that every rebuilt model reproduces the notebook outputs exactly.
 
 ```bash

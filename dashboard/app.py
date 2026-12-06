@@ -1,6 +1,6 @@
 """DS 6021 Final Project dashboard: Personnel & Team Predictions (NBA).
 
-AI-ASSISTED CODE: written with Claude (Anthropic) in Claude Code; tested by reproducing the notebook outputs exactly.
+AI-ASSISTED CODE: debugged and written partially with Claude (Anthropic) in Claude Code; tested by reproducing the notebook outputs exactly.
 
 Run from the repo root:  streamlit run dashboard/app.py
 """
@@ -840,8 +840,8 @@ def page_conclusions():
     with st.expander("How we used generative AI"):
         st.markdown(
             "The models, features and findings come from our notebooks (`clustering.ipynb`, `lineups.ipynb`, "
-            "`Impactful_Win_Stats.ipynb`, `NBA Lin Reg/…ipynb`). We used **Claude (Anthropic) in Claude Code** to build this "
-            "Streamlit app: porting the notebook code into `dashboard/models.py`, writing the page layouts and charts, and adding "
+            "`Impactful_Win_Stats.ipynb`, `NBA Lin Reg/…ipynb`). We used **Claude (Anthropic) in Claude Code** to help build this "
+            "Streamlit app: porting the notebook code into `dashboard/models.py`, writing the page layouts and charts, and adding the live link functionality"
             "the assumption checks, PCA view and EDA pages. All code in `dashboard/` is flagged as AI-assisted. We tested "
             "it by checking that every rebuilt model reproduces the notebook outputs exactly (cluster sizes, silhouette, model "
             "comparison table, OLS R²/MAE, lineup tier table).")
