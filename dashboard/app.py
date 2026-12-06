@@ -837,14 +837,6 @@ def page_conclusions():
                 "- Game-level win probability using both teams' lineups.\n"
                 "- Track how individual players move between archetypes as they age.")
 
-    with st.expander("How we used generative AI"):
-        st.markdown(
-            "The models, features and findings come from our notebooks (`clustering.ipynb`, `lineups.ipynb`, "
-            "`Impactful_Win_Stats.ipynb`, `NBA Lin Reg/…ipynb`). We used **Claude (Anthropic) in Claude Code** to help build this "
-            "Streamlit app: porting the notebook code into `dashboard/models.py`, writing the page layouts and charts, and adding the live link functionality"
-            "the assumption checks, PCA view and EDA pages. All code in `dashboard/` is flagged as AI-assisted. We tested "
-            "it by checking that every rebuilt model reproduces the notebook outputs exactly (cluster sizes, silhouette, model "
-            "comparison table, OLS R²/MAE, lineup tier table).")
 
 pg = st.navigation([
     st.Page(page_overview, title="Overview", icon="🏀", default=True),
