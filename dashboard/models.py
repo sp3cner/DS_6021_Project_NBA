@@ -1,4 +1,6 @@
-"""Rebuilds every model from the project notebooks so the dashboard always matches the repo data.
+"""AI-ASSISTED CODE: written with Claude (Anthropic) in Claude Code by porting our notebooks.
+
+Rebuilds every model from the project notebooks so the dashboard always matches the repo data.
 
 - Win totals (linear regression)  -> NBA Lin Reg/final_project_predictive_modeling.ipynb  (Jackson)
 - Win probability (ridge/logistic) -> Impactful_Win_Stats.ipynb                          (Matthew)
@@ -362,3 +364,100 @@ def build_lineups(reg):
 
     return {"top": top, "long": long, "counts": counts, "by_count": by_count,
             "n_team_games": len(lineups), "n_games": lineups["game_id"].nunique()}
+
+
+# ----------------------------------------------------------------------------------------------
+# Added for the dashboard (rubric: EDA, data prep, assumptions, dimensionality reduction)
+# These are checks/views layered on the notebook models above, not changes to them.
+# ----------------------------------------------------------------------------------------------
+def data_inventory():
+    """Row counts before and after each cleaning step, read live from the CSVs."""
+    pb = pd.read_csv(PLAYERS_DIR / "base_stats_NBA_players.csv", usecols=["season_type", "min"])
+    tb = pd.read_csv(TEAMS_DIR / "base_stats_NBA_teams.csv", usecols=["season_type"])
+    lu = pd.read_csv(TEAMS_DIR / "starting_lineups_NBA_teams.csv", usecols=["team_abbreviation", "season_type"])
+    st_ = pd.read_csv(TEAMS_DIR / "starters_NBA_games.csv", usecols=["team_abbreviation", "season_type"])
+    lr = pd.read_csv(LINREG_CSV)
+    return {
+        "players_raw": len(pb), "players_reg": int((pb.season_type == "Regular Season").sum()),
+        "players_500": int(((pb.season_type == "Regular Season") & (pb["min"] >= MIN_MINUTES)).sum()),
+        "teams_raw": len(tb), "teams_reg": int((tb.season_type == "Regular Season").sum()),
+        "lineups_raw": len(lu),
+        "lineups_clean": int((lu.team_abbreviation.isin(TEAM_ABBR) & (lu.season_type == 2)).sum()),
+        "starters_raw": len(st_),
+        "starters_clean": int((st_.team_abbreviation.isin(TEAM_ABBR) & (st_.season_type == 2)).sum()),
+        "linreg_rows": len(lr), "linreg_cols": lr.shape[1],
+    }
+
+
+def position_vs_archetype(reg):
+    """Listed position (from game box scores) vs. fitted archetype, per starter appearance."""
+    s = pd.read_csv(TEAMS_DIR / "starters_NBA_games.csv")
+    s = s[s["team_abbreviation"].isin(TEAM_ABBR) & (s["season_type"] == 2)].copy()
+    s["name_key"] = s["athlete_display_name"].map(name_key)
+    r = reg.assign(name_key=reg["player_name"].map(name_key))[["season", "name_key", "archetype"]]
+    s = s.merge(r, on=["season", "name_key"], how="inner")
+    return pd.crosstab(s["athlete_position_abbreviation"], s["archetype"], normalize="index")
+
+
+def linreg_diagnostics():
+    """Assumption checks for the win-totals OLS + one tracked alternative (drop the collinear predictor)."""
+    from scipy import stats
+    from statsmodels.stats.outliers_influence import variance_inflation_factor
+    d = pd.read_csv(LINREG_CSV)
+    X, y = d[LINREG_FEATURES], d["wins"]
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+    Xc = sm.add_constant(X_train)
+    vif = pd.Series([variance_inflation_factor(Xc.values, i) for i in range(1, Xc.shape[1])],
+                    index=LINREG_FEATURES, name="VIF")
+    ols = sm.OLS(y_train, Xc).fit()
+    resid, fitted = ols.resid, ols.fittedvalues
+    (osm, osr), _ = stats.probplot(resid, dist="norm")
+    shapiro_p = stats.shapiro(resid).pvalue
+    from statsmodels.stats.diagnostic import het_breuschpagan
+    bp_p = het_breuschpagan(resid, Xc)[1]
+
+    rows = []
+    for name, feats in [("Notebook model (5 predictors)", LINREG_FEATURES),
+                        ("Drop MOV (collinear with net rating)", [f for f in LINREG_FEATURES if f != "mov"]),
+                        ("Net rating only", ["net_rating"])]:
+        m = sm.OLS(y_train, sm.add_constant(X_train[feats])).fit()
+        p = m.predict(sm.add_constant(X_test[feats]))
+        rows.append({"Model": name, "Predictors": len(feats), "Adj. R² (train)": m.rsquared_adj,
+                     "Test R²": r2_score(y_test, p), "Test MAE (wins)": mean_absolute_error(y_test, p),
+                     "Max VIF": max(variance_inflation_factor(sm.add_constant(X_train[feats]).values, i)
+                                    for i in range(1, len(feats) + 1)) if len(feats) > 1 else 1.0})
+    return {"vif": vif, "fitted": fitted, "resid": resid, "qq": (osm, osr), "shapiro_p": shapiro_p,
+            "bp_p": bp_p, "alternatives": pd.DataFrame(rows)}
+
+
+def player_pca():
+    """PCA on the same 12 standardized clustering features: how much structure, and a 2-D view of the archetypes."""
+    from sklearn.decomposition import PCA
+    reg = load_player_table()
+    players = reg[reg["min"] >= MIN_MINUTES].reset_index(drop=True)
+    X = players[FEATURES_FULL].dropna()
+    Z = StandardScaler().fit_transform(X)
+    pca = PCA().fit(Z)
+    coords = pca.transform(Z)[:, :2]
+    loadings = pd.DataFrame(pca.components_[:2].T, index=FEATURES_FULL, columns=["PC1", "PC2"])
+    labels = _kmeans(K_FULL).fit_predict(Z)
+    # does clustering on the top PCs recover the same groups?
+    from sklearn.metrics import adjusted_rand_score
+    k90 = int(np.searchsorted(np.cumsum(pca.explained_variance_ratio_), 0.90) + 1)
+    lab_pca = _kmeans(K_FULL).fit_predict(pca.transform(Z)[:, :k90])
+    out = players.loc[X.index, ["player_name", "season", "ppg"]].copy()
+    out["PC1"], out["PC2"] = coords[:, 0], coords[:, 1]
+    out["archetype"] = pd.Series(labels).map(ARCHETYPE_NAMES).values
+    return {"evr": pca.explained_variance_ratio_, "coords": out, "loadings": loadings,
+            "k90": k90, "ari": adjusted_rand_score(labels, lab_pca)}
+
+
+def league_trends(reg, team):
+    """Season-by-season league view: how the game has changed."""
+    t = team.groupby("season").agg(fg3_rate=("fg3_rate", "mean"), pace=("pace", "mean"),
+                                   efg_pct=("efg_pct", "mean"), pct_pts_2_pt_mr=("pct_pts_2_pt_mr", "mean"),
+                                   pct_pts_paint=("pct_pts_paint", "mean")).reset_index()
+    q = reg[~reg["low_minutes"]]
+    mix = (q.groupby("season")["archetype"].value_counts(normalize=True)
+           .rename("share").reset_index())
+    return t, mix
