@@ -1,5 +1,7 @@
 """DS 6021 Final Project dashboard: Personnel & Team Predictions (NBA).
 
+AI-ASSISTED CODE: debugged and written partially with Claude (Anthropic) in Claude Code; tested by reproducing the notebook outputs exactly.
+
 Run from the repo root:  streamlit run dashboard/app.py
 """
 import numpy as np
@@ -88,6 +90,26 @@ def get_win_totals():
     return M.fit_win_totals()
 
 
+@st.cache_resource(show_spinner="Checking regression assumptions…")
+def get_linreg_diag():
+    return M.linreg_diagnostics()
+
+
+@st.cache_resource(show_spinner="Running PCA…")
+def get_pca():
+    return M.player_pca()
+
+
+@st.cache_resource(show_spinner="Reading raw data…")
+def get_inventory():
+    return M.data_inventory()
+
+
+@st.cache_resource(show_spinner="Matching listed positions…")
+def get_positions():
+    return M.position_vs_archetype(get_archetypes()[0])
+
+
 @st.cache_resource(show_spinner="Running K = 1…10 diagnostics…")
 def get_diagnostics():
     return M.cluster_diagnostics()
@@ -128,13 +150,13 @@ def page_overview():
     a, b, c = st.columns(3)
     with a:
         st.markdown(f"""<div class="card"><h4>1 · Win totals (linear regression)</h4>
-        <p>OLS on strength of schedule, pace, net rating, age and margin of victory for 150 team-seasons (2021-22 → 2025-26).</p>
+        <p>OLS on strength of schedule, pace, net rating and age for 150 team-seasons (2021-22 → 2025-26).</p>
         <ul><li>Test R² <b>{wt_perf.loc['R²','Test']:.3f}</b></li>
         <li>Test MAE <b>{wt_perf.loc['MAE','Test']:.1f} wins</b></li></ul></div>""", unsafe_allow_html=True)
     with b:
         st.markdown(f"""<div class="card"><h4>2 · Win probability (ridge + logistic)</h4>
         <p>Dean Oliver's four factors on offense and defense, 300 team-seasons. Ridge predicts win %, logistic gives per-game win probability.</p>
-        <ul><li>Held-out 2025-26 R² <b>{ridge['Test R²']:.3f}</b></li>
+        <ul><li>Held-out 2024-25 &amp; 2025-26 R² <b>{ridge['Test R²']:.3f}</b></li>
         <li>Shooting (eFG%) on both ends drives most of it</li></ul></div>""", unsafe_allow_html=True)
     with c:
         st.markdown(f"""<div class="card"><h4>3 · Player archetypes (KMeans) → lineups</h4>
@@ -156,7 +178,7 @@ def page_overview():
         ["Team stats (base, opponent, advanced, four factors, scoring)", "NBA stats via R packages", "Team-season", "2016-17 → 2025-26", "Win probability"],
         ["Team advanced stats + playoffs", "BoxScore Lab / season tables", "Team-season", "2021-22 → 2025-26", "Win totals"],
         ["Starting lineups & starters", "Game box scores", "Team-game", "2020-21 → 2025-26", "Lineup analysis"],
-    ], columns=["Dataset", "Source", "One row =", "Seasons", "Used for"]), hide_index=True, use_container_width=True)
+    ], columns=["Dataset", "Source", "One row =", "Seasons", "Used for"]), hide_index=True, width="stretch")
 
 
 # ----------------------------------------------------------------
@@ -181,20 +203,52 @@ def tab_win_totals():
         fig.add_trace(go.Scatter(x=lim, y=lim, mode="lines", line=dict(color=MUTED, dash="dot", width=1.5),
                                  name="Perfect prediction", hoverinfo="skip"))
         fig.update_traces(marker=dict(size=9, line=dict(width=1, color="white")), selector=dict(mode="markers"))
-        st.plotly_chart(style(fig, 440), use_container_width=True)
+        st.plotly_chart(style(fig, 440), width="stretch")
     with r:
         show = coefs.drop("const").copy()
         show.index.name = "Predictor"
         st.markdown("**OLS coefficients** (wins per 1-unit change)")
         st.dataframe(show.style.format({"coef": "{:+.3f}", "std_err": "{:.3f}", "p_value": "{:.3f}"}),
-                     use_container_width=True)
-        st.caption("Net rating and margin of victory are almost perfectly correlated (r ≈ 1.00), so their individual "
-                   "coefficients split one effect and their signs/p-values shouldn't be read alone. The prediction "
-                   "accuracy is unaffected.")
+                     width="stretch")
+        st.caption("Net rating carries almost all of the signal: each +1 point of net rating is worth about "
+                   f"{coefs.loc['net_rating','coef']:.1f} wins. Margin of victory was dropped because it is almost perfectly "
+                   "correlated with net rating (r ≈ 1.00); see the assumption checks below.")
 
     fig = px.imshow(corr.round(2), text_auto=".2f", color_continuous_scale="RdBu_r", zmin=-1, zmax=1,
                     aspect="auto", title="Correlation matrix used to screen predictors for multicollinearity")
-    st.plotly_chart(style(fig, 470, legend=False), use_container_width=True)
+    st.plotly_chart(style(fig, 470, legend=False), width="stretch")
+
+    st.markdown("#### Checking the OLS assumptions")
+    dg = get_linreg_diag()
+    l, r = st.columns(2)
+    with l:
+        fig = go.Figure(go.Scatter(x=dg["fitted"], y=dg["resid"], mode="markers",
+                                   marker=dict(size=8, color=BLUE, opacity=0.7, line=dict(width=1, color="white")),
+                                   hovertemplate="Fitted %{x:.1f}<br>Residual %{y:+.1f}<extra></extra>"))
+        fig.add_hline(y=0, line_dash="dot", line_color=MUTED)
+        fig.update_layout(title="Residuals vs fitted (training set)", xaxis_title="Fitted wins", yaxis_title="Residual")
+        st.plotly_chart(style(fig, 340, legend=False), width="stretch")
+    with r:
+        osm, osr = dg["qq"]
+        fig = go.Figure(go.Scatter(x=osm, y=osr, mode="markers",
+                                   marker=dict(size=8, color=BLUE, opacity=0.7, line=dict(width=1, color="white"))))
+        b = np.polyfit(osm, osr, 1)
+        fig.add_trace(go.Scatter(x=osm, y=np.polyval(b, osm), mode="lines", line=dict(color=RED, width=2)))
+        fig.update_layout(title="Normal Q-Q plot of residuals", xaxis_title="Theoretical quantile",
+                          yaxis_title="Residual quantile")
+        st.plotly_chart(style(fig, 340, legend=False), width="stretch")
+    c = st.columns(3)
+    c[0].metric("Shapiro-Wilk p (normality)", f"{dg['shapiro_p']:.2f}", help="p > 0.05: no evidence residuals are non-normal")
+    c[1].metric("Breusch-Pagan p (constant variance)", f"{dg['bp_p']:.2f}", help="p > 0.05: no evidence of heteroscedasticity")
+    c[2].metric("Max VIF", f"{dg['vif'].max():,.0f}", help="VIF > 10 signals multicollinearity")
+    st.markdown("**Tracked alternatives:** same split, different predictor sets")
+    st.dataframe(dg["alternatives"].style.format({"Adj. R² (train)": "{:.3f}", "Test R²": "{:.3f}",
+                                                 "Test MAE (wins)": "{:.2f}", "Max VIF": "{:,.1f}"}),
+                 hide_index=True, width="stretch")
+    takeaway(f"Residuals look normal with constant variance, and the relationship is linear. An earlier version also included "
+             f"margin of victory (MOV), which pushed VIFs above 2,500 because MOV and net rating measure almost the same thing. "
+             f"The final model drops MOV: every VIF is now {dg['vif'].max():.1f} or lower, accuracy is nearly unchanged, and the "
+             f"coefficients can be interpreted.")
 
 
 def tab_win_prob():
@@ -214,19 +268,36 @@ def tab_win_prob():
         fig.add_vline(x=0, line_color=MUTED, line_width=1)
         fig.update_layout(title="Four factors: wins per 82 games for +1 SD in the stat",
                           xaxis_title="Wins (blue helps, red hurts)")
-        st.plotly_chart(style(fig, 420, legend=False), use_container_width=True)
+        st.plotly_chart(style(fig, 420, legend=False), width="stretch")
     with r:
         st.markdown("**Model comparison**")
         st.dataframe(scores.style.format({c: "{:.3f}" for c in ["Test R²", "LOSO R²"]} |
                                          {c: "{:.2f}" for c in ["Test MAE (wins)", "LOSO MAE (wins)"]})
                      .highlight_max(subset=["Test R²", "LOSO R²"], color="#DCE5F5")
                      .highlight_min(subset=["Test MAE (wins)", "LOSO MAE (wins)"], color="#DCE5F5"),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
         st.caption(f"Baseline (always predict the training average): off by {baseline:.1f} wins. "
                    "Ridge on just the 8 four factors is the most accurate and the simplest.")
 
+    takeaway("<b>Best model: Ridge regression on the 8 four factors.</b> It has the lowest error on the held-out seasons and in "
+             "leave-one-season-out CV, and it beats the tree models, which overfit with only 300 team-seasons. Adding 12 more "
+             "stats didn't help, so we kept the simpler model. Standardizing plus the ridge penalty also handles the "
+             "correlated offense and defense stats.")
     takeaway("Shooting efficiency on both ends (own eFG% and opponent eFG%) accounts for nearly all of the predictive "
              "power: permuting either one drops R² by 0.4–0.5, while every other factor drops it by under 0.05.")
+
+    from sklearn.metrics import mean_absolute_error as _mae, r2_score as _r2
+    fig = px.scatter(team, x="logit_win_prob", y="w_pct", hover_name="team_name", hover_data={"season": True},
+                     labels={"logit_win_prob": "Logistic win probability vs average opponent", "w_pct": "Actual win %"},
+                     title="Logistic model check: predicted win probability vs actual win %")
+    fig.update_traces(marker=dict(size=8, color=BLUE, opacity=0.6, line=dict(width=1, color="white")))
+    fig.add_trace(go.Scatter(x=[0.1, 0.9], y=[0.1, 0.9], mode="lines", line=dict(color=RED, dash="dot", width=1.5),
+                             hoverinfo="skip"))
+    fig.update_xaxes(tickformat=".0%"); fig.update_yaxes(tickformat=".0%")
+    st.plotly_chart(style(fig, 400, legend=False), width="stretch")
+    st.caption(f"Each team-season counts as w wins and l losses, so the logistic model is fit on game outcomes. "
+               f"Calibration: R² {_r2(team.w_pct, team.logit_win_prob):.3f}, MAE {82 * _mae(team.w_pct, team.logit_win_prob):.1f} "
+               f"wins over 82 games (in-sample). Assumes games are independent and the factors' effect on the log-odds is linear.")
 
     ee = np.linspace(0.49, 0.58, 50)
     oo = np.linspace(0.48, 0.58, 50)
@@ -242,7 +313,7 @@ def tab_win_prob():
     fig.update_yaxes(autorange="reversed", title="Opponent eFG% (better defense at top)", tickformat=".0%")
     fig.update_xaxes(title="Own eFG%", tickformat=".0%")
     fig.update_layout(title="Logistic win probability by shooting efficiency (all other factors at league average)")
-    st.plotly_chart(style(fig, 520, legend=False), use_container_width=True)
+    st.plotly_chart(style(fig, 520, legend=False), width="stretch")
     best = team[team.w_pct >= 0.75]
     st.caption(f"Only {len(best)} of {len(team)} team-seasons won 75%+ of their games; no single factor alone gets a "
                "league-average team to a 75% win probability. Try combinations on the **Win Probability Lab** page.")
@@ -263,13 +334,13 @@ def tab_clustering():
                                  marker=dict(size=8), name="Silhouette"))
         fig.add_vline(x=6, line_dash="dot", line_color=RED, annotation_text="K = 6 chosen")
         fig.update_layout(title="Silhouette by K (12 features)", xaxis_title="K", yaxis_title="Silhouette")
-        st.plotly_chart(style(fig, 330, legend=False), use_container_width=True)
+        st.plotly_chart(style(fig, 330, legend=False), width="stretch")
     with r:
         fig = go.Figure(go.Scatter(x=diag.K, y=diag.Inertia, mode="lines+markers", line=dict(color=BLUE, width=2),
                                    marker=dict(size=8)))
         fig.add_vline(x=6, line_dash="dot", line_color=RED)
         fig.update_layout(title="Elbow: inertia by K", xaxis_title="K", yaxis_title="Inertia (WCSS)")
-        st.plotly_chart(style(fig, 330, legend=False), use_container_width=True)
+        st.plotly_chart(style(fig, 330, legend=False), width="stretch")
     st.caption("Silhouette peaks at K = 2 (bigs vs. everyone else) and there's no sharp elbow: play styles form a continuum. "
                "K = 6 is the smallest K where every group has a distinct basketball meaning.")
 
@@ -278,7 +349,7 @@ def tab_clustering():
     fig = px.imshow(zc, text_auto=".1f", color_continuous_scale="RdBu_r", zmin=-2, zmax=2, aspect="auto",
                     labels=dict(color="z-score", x="", y=""),
                     title="What defines each archetype: cluster centers in SDs from league average")
-    st.plotly_chart(style(fig, 520, legend=False), use_container_width=True)
+    st.plotly_chart(style(fig, 520, legend=False), width="stretch")
 
     cols = st.columns(3)
     qual = reg[~reg.low_minutes]
@@ -304,7 +375,7 @@ def tab_clustering():
                          labels={xf: M.FEATURE_LABELS[xf], yf: M.FEATURE_LABELS[yf]},
                          title="12-feature archetypes shown on two of the features")
         fig.update_traces(marker=dict(size=8, opacity=0.8, line=dict(width=1, color="white")))
-        st.plotly_chart(style(fig, 480), use_container_width=True)
+        st.plotly_chart(style(fig, 480), width="stretch")
 
 
 def tab_lineups():
@@ -321,7 +392,7 @@ def tab_lineups():
                  hover_data={"Avg starters": ":.2f"})
     fig.update_layout(bargap=0.25, bargroupgap=0.08, xaxis_title=None)
     fig.update_traces(marker_line_width=0)
-    st.plotly_chart(style(fig, 440), use_container_width=True)
+    st.plotly_chart(style(fig, 440), width="stretch")
 
     share = top.groupby("tier", observed=True)["share"].mean()
     c = st.columns(3)
@@ -339,13 +410,38 @@ def tab_lineups():
     fig.update_traces(line_width=2, marker_size=8)
     fig.update_xaxes(dtick=1, title="Starters of this archetype in the game")
     fig.update_yaxes(tickformat=".0%")
-    st.plotly_chart(style(fig, 440), use_container_width=True)
+    st.plotly_chart(style(fig, 440), width="stretch")
     st.caption("Cells with 100+ team-games. This shows which archetypes winning teams start, not that an archetype causes "
                "winning; creators are often simply the best players on good teams.")
 
 
 def page_models():
     st.title("Models & Performance")
+    with st.expander("📋 Experiment log: every model we tried and which one we kept", expanded=True):
+        (scores, _), _ = get_win_comparison()
+        dg = get_linreg_diag()
+        pc = get_pca()
+        _, _, _, info = get_archetypes()
+        rows = []
+        for r_ in dg["alternatives"].itertuples():
+            rows.append(["Win totals", "Linear regression (OLS)", r_.Model, "80/20 split", f"R² {r_[4]:.3f} · MAE {r_[5]:.2f} W",
+                         "✅ final model" if r_.Predictors == 4 else ("dropped: multicollinearity" if r_.Predictors == 5 else "simpler baseline")])
+        for r_ in scores.itertuples():
+            kept = "✅ best" if (r_.Model == "Ridge" and r_.Features.startswith("Four")) else ""
+            rows.append(["Win %", r_.Model, r_.Features, "Train ≤2024 / test 2025-26 + LOSO",
+                         f"Test R² {r_[3]:.3f} · MAE {r_[4]:.2f} W", kept])
+        rows.append(["Win probability", "Logistic regression (GLM)", "Four factors (8), game-weighted", "In-sample calibration",
+                     "Per-game win prob.", "✅ powers Win Probability Lab"])
+        rows.append(["Play styles", "KMeans", "2 features, K = 3", "Silhouette", "0.38", "baseline: just recovers positions"])
+        rows.append(["Play styles", "KMeans", "3 features, K = 3", "Silhouette", "0.40", "adds playmakers"])
+        rows.append(["Play styles", "KMeans", "12 features, K = 1…10", "Silhouette + elbow + interpretability",
+                     f"K = 6 silhouette {info['silhouette']:.2f}", "✅ K = 6 archetypes"])
+        rows.append(["Play styles", "PCA → KMeans", f"Top {pc['k90']} PCs (90% variance)", "Adjusted Rand vs 12-feature KMeans",
+                     f"ARI {pc['ari']:.2f}", "same clusters → kept the interpretable raw features"])
+        rows.append(["Lineups", "Descriptive + game-level win %", "Most common starting five × archetype", "Net-rating tiers",
+                     "—", "✅ insight, not a predictive model"])
+        st.dataframe(pd.DataFrame(rows, columns=["Question", "Method", "Variant", "Validation", "Result", "Decision"]),
+                     hide_index=True, width="stretch")
     t1, t2, t3, t4 = st.tabs(["① Win totals · Linear regression", "② Win probability · Ridge & logistic",
                               "③ Player archetypes · Clustering", "④ Lineups × archetypes"])
     with t1:
@@ -354,6 +450,7 @@ def page_models():
         tab_win_prob()
     with t3:
         tab_clustering()
+        section_pca()
     with t4:
         tab_lineups()
 
@@ -404,7 +501,7 @@ def page_team():
         fig.update_xaxes(range=[0, 1.12], tickformat=".0%", title="Percentile vs all 300 team-seasons (higher = better)")
         fig.update_yaxes(autorange="reversed")
         fig.update_layout(title="Four factors scorecard (label = actual value)")
-        st.plotly_chart(style(fig, 400, legend=False), use_container_width=True)
+        st.plotly_chart(style(fig, 400, legend=False), width="stretch")
     with r:
         ss = season_df.copy()
         fig = px.scatter(ss, x="ridge_pred_wins", y="w", hover_name="team_name",
@@ -416,7 +513,7 @@ def page_team():
                                  hoverinfo="skip"))
         lim = [ss[["w", "ridge_pred_wins"]].min().min() - 3, ss[["w", "ridge_pred_wins"]].max().max() + 3]
         fig.add_trace(go.Scatter(x=lim, y=lim, mode="lines", line=dict(color=MUTED, dash="dot", width=1.5), hoverinfo="skip"))
-        st.plotly_chart(style(fig, 400, legend=False), use_container_width=True)
+        st.plotly_chart(style(fig, 400, legend=False), width="stretch")
 
     st.markdown("### Most common starting five")
     top = lu["top"]
@@ -442,7 +539,7 @@ def page_team():
                                           "low_minutes": "<500 min"})
                      .style.format({"MPG": "{:.1f}", "PPG": "{:.1f}", "RPG": "{:.1f}", "APG": "{:.1f}",
                                     "TS%": "{:.1%}", "USG%": "{:.1%}"}),
-                     hide_index=True, use_container_width=True, height=420)
+                     hide_index=True, width="stretch", height=420)
         st.caption("Players are listed with the team they finished the season with. Players under 500 minutes were "
                    "assigned to the nearest archetype center but weren't used to fit the clusters.")
 
@@ -478,7 +575,7 @@ def page_players():
         fig.data = fig.data[-1:] + fig.data[:-1]
         fig.update_traces(marker=dict(size=14, line=dict(width=2, color="white")), selector=dict(mode="markers"))
         fig.update_xaxes(dtick=1)
-        st.plotly_chart(style(fig, 400), use_container_width=True)
+        st.plotly_chart(style(fig, 400), width="stretch")
     with r:
         season = st.selectbox("Season profile", p.season.tolist()[::-1])
         s = p[p.season == season].iloc[0]
@@ -493,7 +590,7 @@ def page_players():
         fig.add_vline(x=0, line_color=MUTED, line_width=1)
         fig.update_yaxes(autorange="reversed")
         fig.update_layout(title=f"{season} profile vs archetype center", xaxis_title="SDs from league average")
-        st.plotly_chart(style(fig, 460), use_container_width=True)
+        st.plotly_chart(style(fig, 460), width="stretch")
 
     st.dataframe(p[["season", "team_abbreviation", "archetype", "gp", "min_pg", "ppg", "rpg", "apg", "ts_pct", "usg_pct", "silhouette"]]
                  .rename(columns={"season": "Season", "team_abbreviation": "Team", "archetype": "Archetype", "gp": "GP",
@@ -501,7 +598,7 @@ def page_players():
                                   "usg_pct": "USG%", "silhouette": "Fit"})
                  .style.format({"MPG": "{:.1f}", "PPG": "{:.1f}", "RPG": "{:.1f}", "APG": "{:.1f}", "TS%": "{:.1%}",
                                 "USG%": "{:.1%}", "Fit": "{:.2f}"}, na_rep="<500 min"),
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
 
 
 # ----------------------------------------------------------------
@@ -540,16 +637,225 @@ def page_lab():
                                             steps=[dict(range=[0, 50], color="#EEF2F9"), dict(range=[50, 75], color="#DAE2F1"),
                                                    dict(range=[75, 100], color="#C3D0E8")],
                                             threshold=dict(line=dict(color=RED, width=3), value=75))))
-    st.plotly_chart(style(fig, 280, legend=False), use_container_width=True)
+    st.plotly_chart(style(fig, 280, legend=False), width="stretch")
     st.caption("Red line = 75% (a ~62-win pace). Only 9 of 300 team-seasons since 2016-17 got there.")
+
+
+# ----------------------------------------------------------------
+def section_pca():
+    pc = get_pca()
+    st.markdown("#### Dimensionality reduction: PCA on the same 12 features")
+    l, r = st.columns([2, 3])
+    with l:
+        evr = pc["evr"]
+        fig = go.Figure()
+        fig.add_trace(go.Bar(x=[f"PC{i+1}" for i in range(len(evr))], y=evr, marker_color=BLUE, name="Each PC",
+                             hovertemplate="%{x}: %{y:.1%}<extra></extra>"))
+        fig.add_trace(go.Scatter(x=[f"PC{i+1}" for i in range(len(evr))], y=np.cumsum(evr), mode="lines+markers",
+                                 line=dict(color=RED, width=2), marker=dict(size=7), name="Cumulative"))
+        fig.add_hline(y=0.9, line_dash="dot", line_color=MUTED)
+        fig.update_yaxes(tickformat=".0%")
+        fig.update_layout(title="Scree plot: variance explained")
+        st.plotly_chart(style(fig, 380), width="stretch")
+        ld = pc["loadings"].copy()
+        ld.index = ld.index.map(M.FEATURE_LABELS)
+        top1 = ld.PC1.abs().sort_values(ascending=False).index[:3].tolist()
+        top2 = ld.PC2.abs().sort_values(ascending=False).index[:3].tolist()
+        st.caption(f"PC1 ({evr[0]:.0%}) is driven by {', '.join(top1)}: roughly *big vs. perimeter*. "
+                   f"PC2 ({evr[1]:.0%}) is driven by {', '.join(top2)}: roughly *creator vs. role player*.")
+    with r:
+        c = pc["coords"]
+        fig = px.scatter(c, x="PC1", y="PC2", color="archetype", color_discrete_map=ARCH_COLORS,
+                         category_orders={"archetype": M.ARCHETYPES},
+                         hover_name=c.player_name + " (" + c.season.astype(str) + ")", hover_data={"ppg": ":.1f", "archetype": False},
+                         title="Every player-season projected onto the first two PCs")
+        fig.update_traces(marker=dict(size=5, opacity=0.6))
+        st.plotly_chart(style(fig, 470), width="stretch")
+    takeaway(f"The first two PCs explain only {pc['evr'][:2].sum():.0%} of the variance and it takes {pc['k90']} PCs to reach 90%, "
+             f"so play style really is multi-dimensional. Running KMeans on those {pc['k90']} PCs gives nearly the same clusters "
+             f"(adjusted Rand index {pc['ari']:.2f}). PCA didn't change the result, so we kept KMeans on the 12 original features "
+             f"because they're easier to interpret, and use PCA to visualize the archetypes.")
+
+
+# ----------------------------------------------------------------
+def page_data():
+    st.title("Data & Exploration")
+    inv = get_inventory()
+    reg, *_ = get_archetypes()
+    team, _ = get_team()
+
+    st.markdown("### Where the data comes from and how it connects")
+    st.dataframe(pd.DataFrame([
+        ["Player stats: base, advanced, scoring, usage (4 CSVs)", "NBA.com stats, pulled with R (`NBA Data.R`)",
+         "player_id + season + season_type", f"{inv['players_raw']:,}", "Play-style rates (3PT share, usage, assist %…) for clustering"],
+        ["Team stats: base, opponent, advanced, four factors, scoring (5 CSVs)", "NBA.com stats via R",
+         "team_id + season + season_type", f"{inv['teams_raw']:,}", "Four factors and efficiency for win models"],
+        ["Team advanced stats + playoffs (`season_21_25_as.csv`)", "BoxScore Lab free season CSVs",
+         "team_name + season", f"{inv['linreg_rows']:,}", "SOS, pace, net rating, age for win totals"],
+        ["Starting lineups + individual starters (2 CSVs)", "ESPN game box scores via R",
+         "game_id + team; player name + season", f"{inv['lineups_raw']:,} / {inv['starters_raw']:,}", "Which archetypes each team started"],
+    ], columns=["Dataset", "Source", "Join keys", "Raw rows", "Why we used it"]), hide_index=True, width="stretch")
+    st.markdown(
+        "**How they connect:** player tables → **clustering** gives every player-season an archetype → matched by "
+        "normalized name + season to each game's **starters** → each team's most common five gets an archetype mix → joined "
+        "to **team** net rating to compare winners and losers. Team tables separately feed the **win models**.")
+
+    c = st.columns(4)
+    c[0].metric("Numeric variables", "100+", help="Rates, percentages, per-game stats, ratings, wins")
+    c[1].metric("Categorical variables", "10", help="Team, season, season type, listed position, home/away, game result, "
+                "made playoffs, archetype, net-rating tier, split (train/test)")
+    c[2].metric("Seasons", "2016-17 → 2025-26")
+    c[3].metric("Source files", "13 CSVs")
+
+    st.markdown("### Cleaning & feature engineering")
+    st.dataframe(pd.DataFrame([
+        ["Players", "Merge 4 tables on player_id + season + season_type (validated 1:1)", f"{inv['players_raw']:,} rows"],
+        ["Players", "Keep regular season only", f"→ {inv['players_reg']:,}"],
+        ["Players", "Keep 500+ minutes so rates aren't driven by tiny samples", f"→ {inv['players_500']:,}"],
+        ["Players", "Engineer PPG and FT rate (FTA ÷ FGA); use rates/shares, not totals, so clusters describe style not volume", "12 features"],
+        ["Players", "Standardize to z-scores (StandardScaler) so each feature counts equally in KMeans distance", "mean 0, SD 1"],
+        ["Teams", "Merge 5 tables on team_id + season + season_type; drop rank columns", f"{inv['teams_raw']:,} rows"],
+        ["Teams", "Keep regular season only", f"→ {inv['teams_reg']:,}"],
+        ["Teams", "Drop W, L, plus-minus and ratings from the predictors so the outcome can't leak in", "no leakage"],
+        ["Teams", "Convert totals to per-game; engineer 3PT rate (own and opponent)", "20 features"],
+        ["Teams", "Time-based split: train ≤ 2023-24, test 2024-25 & 2025-26, plus leave-one-season-out CV", "honest test"],
+        ["Win totals", "Combine 5 season files; convert made_playoffs to a 0/1 dummy; screen correlations", f"{inv['linreg_rows']} × {inv['linreg_cols']}"],
+        ["Lineups", "Keep 30 NBA teams (drop All-Star teams) and regular season only",
+         f"{inv['lineups_raw']:,} → {inv['lineups_clean']:,} team-games"],
+        ["Lineups", "Normalize names (strip accents, punctuation, Jr./III) to join ESPN starters to NBA.com archetypes", "0 unmatched"],
+        ["Lineups", "Most common starting five per team-season; share of games it started = continuity", "180 team-seasons"],
+    ], columns=["Data", "Step", "Result"]), hide_index=True, width="stretch")
+
+    st.markdown("### Exploring the data")
+    l, r = st.columns(2)
+    with l:
+        fig = px.histogram(team, x="w_pct", nbins=25, title="Distribution of team win % (300 team-seasons)",
+                           labels={"w_pct": "Win %"})
+        fig.update_xaxes(tickformat=".0%")
+        fig.update_traces(marker_color=BLUE, marker_line_color="white", marker_line_width=2)
+        fig.update_layout(yaxis_title="Team-seasons")
+        st.plotly_chart(style(fig, 360, legend=False), width="stretch")
+    with r:
+        cors = team[M.FOUR_FACTORS + ["pace", "fg3_rate", "ft_pct", "stl_pg", "blk_pg", "pct_pts_paint"]].corrwith(team.w_pct)
+        extra = {"pace": "Pace", "fg3_rate": "3PT attempt rate", "ft_pct": "FT %", "stl_pg": "Steals / game",
+                 "blk_pg": "Blocks / game", "pct_pts_paint": "Share of points in paint"}
+        cors = cors.rename(lambda c: M.FACTOR_LABELS.get(c, extra.get(c, c))).sort_values()
+        fig = go.Figure(go.Bar(x=cors.values, y=cors.index, orientation="h",
+                               marker_color=[BLUE if v > 0 else RED for v in cors.values],
+                               hovertemplate="%{y}: r = %{x:.2f}<extra></extra>"))
+        fig.update_layout(title="Which team stats move with win %? (correlation)", xaxis_title="Correlation with win %")
+        st.plotly_chart(style(fig, 360, legend=False), width="stretch")
+    st.caption("Win % is roughly bell-shaped around .500 (we use win % because 2019-20 and 2020-21 were shortened seasons), so a linear model for win totals is reasonable. Shooting efficiency "
+               "on both ends correlates with winning far more than pace or three-point volume, which led us to the four factors.")
+
+    desc_cols = {"w": "Wins", "efg_pct": "Own eFG%", "opp_efg_pct": "Opp eFG%", "tm_tov_pct": "TOV rate",
+                 "oreb_pct": "OREB%", "pace": "Pace", "fg3_rate": "3PT rate", "net_rating": "Net rating"}
+    pdesc = {"ppg": "PPG", "min_pg": "MPG", "usg_pct": "USG%", "ts_pct": "TS%", "pct_fga_3_pt": "3PT share",
+             "ast_pct": "AST%", "reb_pct": "REB%", "age": "Age"}
+    l, r = st.columns(2)
+    l.markdown("**Team-season summary statistics**")
+    l.dataframe(team[list(desc_cols)].rename(columns=desc_cols).describe().T[["mean", "std", "min", "50%", "max"]]
+                .style.format("{:.3f}"), width="stretch")
+    q = reg[~reg.low_minutes]
+    r.markdown("**Player-season summary statistics (500+ min)**")
+    r.dataframe(q[list(pdesc)].rename(columns=pdesc).describe().T[["mean", "std", "min", "50%", "max"]]
+                .style.format("{:.3f}"), width="stretch")
+
+    st.markdown("### How the game has changed")
+    trends, mix = M.league_trends(reg, team)
+    l, r = st.columns(2)
+    with l:
+        tl = trends.melt(id_vars="season", value_vars=["fg3_rate", "pct_pts_2_pt_mr", "pct_pts_paint"],
+                         var_name="Stat", value_name="Share")
+        tl["Stat"] = tl["Stat"].map({"fg3_rate": "Shots that are threes", "pct_pts_2_pt_mr": "Points from mid-range",
+                                     "pct_pts_paint": "Points in the paint"})
+        fig = px.line(tl, x="season", y="Share", color="Stat", markers=True,
+                      color_discrete_sequence=[BLUE, RED, "#6B7280"],
+                      title="League shot profile by season (team average)", labels={"season": "Season (year it ends)"})
+        fig.update_traces(line_width=2, marker_size=8)
+        fig.update_yaxes(tickformat=".0%"); fig.update_xaxes(dtick=1)
+        st.plotly_chart(style(fig, 380), width="stretch")
+    with r:
+        fig = px.area(mix, x="season", y="share", color="archetype", color_discrete_map=ARCH_COLORS,
+                      category_orders={"archetype": M.ARCHETYPES},
+                      title="Archetype mix of the league by season", labels={"season": "Season (year it ends)", "share": "Share of player-seasons"})
+        fig.update_yaxes(tickformat=".0%"); fig.update_xaxes(dtick=1)
+        fig.update_traces(line=dict(width=0.5, color="white"))
+        st.plotly_chart(style(fig, 380), width="stretch")
+    f3 = trends.set_index("season").fg3_rate
+    mr = trends.set_index("season").pct_pts_2_pt_mr
+    takeaway(f"Threes went from {f3.iloc[0]:.0%} of team shots in {f3.index[0]} to {f3.iloc[-1]:.0%} in {f3.index[-1]}, while "
+             f"mid-range scoring fell from {mr.iloc[0]:.0%} to {mr.iloc[-1]:.0%} of points. That shift is why we cluster on "
+             "play style instead of listed position.")
+
+    pos = get_positions()
+    order = [p_ for p_ in ["PG", "G", "SG", "SF", "F", "PF", "C"] if p_ in pos.index]
+    pos = pos.reindex(index=order, columns=M.ARCHETYPES)
+    fig = px.imshow(pos, text_auto=".0%", color_continuous_scale=[[0, "#FFFFFF"], [1, BLUE]], zmin=0, zmax=1,
+                    aspect="auto", labels=dict(x="", y="Listed position", color="Share"),
+                    title="Listed position vs play-style archetype (every regular-season start)")
+    st.plotly_chart(style(fig, 380, legend=False), width="stretch")
+    st.caption("Read across a row: where players at each listed position actually land. Listed forwards are spread across "
+               "every archetype, which is why we didn't use listed positions.")
+
+
+# ----------------------------------------------------------------
+def page_conclusions():
+    st.title("Conclusions & Insights")
+    st.markdown("**Our question:** *How do we use statistics to win games in the NBA?* Here's what the models say, and what a "
+                "front office could do with it.")
+    rows = [
+        ("1 · Win totals are very predictable from season-level efficiency",
+         "Linear regression explains about 91% of the variance in wins on unseen teams (±2 wins). Net rating alone gets most of the way, "
+         "so point differential per 100 possessions is the number to watch.",
+         "Judge a team mid-season by net rating, not record. It's a better guide to where the team will finish."),
+        ("2 · Shooting efficiency is the factor that matters most",
+         "Of the four factors, own eFG% (+7.7 wins per SD) and opponent eFG% (−6.6) account for nearly all of the predictive power. "
+         "Turnovers and rebounding are worth about 3 wins per SD.",
+         "Spend on shot quality on both ends (rim and three-point attempts, contesting shots) before rebounding or pace."),
+        ("3 · Positions no longer describe how players play",
+         "KMeans finds 6 play-style archetypes that cut across listed positions, PCA confirms the structure, and the league "
+         "has shifted toward threes and away from the mid-range every season.",
+         "Scout and build rosters by role (creator, spot-up shooter, stretch big) instead of PG/SG/SF/PF/C."),
+        ("4 · Winning lineups are built around creators and shooters, and they stay together",
+         "Top-third teams start more on-ball creators and spot-up shooters and fewer three-level shot-makers. Their most common five "
+         "starts twice as often (37% vs 19% of games).",
+         "Put two primary creators with floor spacers, and keep the starting five healthy and together."),
+    ]
+    for title, finding, action in rows:
+        st.markdown(f"""<div class="card" style="margin-bottom:.8rem"><h4>{title}</h4><p>{finding}</p>
+        <p><b style="color:{RED}">So what:</b> {action}</p></div>""", unsafe_allow_html=True)
+
+    st.markdown("### Limitations")
+    st.markdown(
+        "- **Correlation, not causation.** Good teams start creators partly because their best players *are* creators.\n"
+        "- **Season-level data** can't see injuries, trades mid-season or opponent strength in individual games.\n"
+        "- **Small samples for team models:** 150–300 team-seasons; that's why the simplest regularized model won.\n"
+        "- **Clusters overlap** (silhouette 0.15): archetypes are useful labels on a continuum, and some stars (Giannis, Jokić) sit between them.\n"
+        "- **Few predictors matter** in the win-totals model: net rating does almost all the work, so SOS, pace and age add little.")
+    st.markdown("### Next steps")
+    st.markdown("- Predict next season's wins from this season's roster archetypes (a true forecast).\n"
+                "- Game-level win probability using both teams' lineups.\n"
+                "- Track how individual players move between archetypes as they age.")
+
+    with st.expander("How we used generative AI"):
+        st.markdown(
+            "The models, features and findings come from our notebooks (`clustering.ipynb`, `lineups.ipynb`, "
+            "`Impactful_Win_Stats.ipynb`, `NBA Lin Reg/…ipynb`). We used **Claude (Anthropic) in Claude Code** to help build this "
+            "Streamlit app and porting the notebook code into `dashboard/models.py`, fixing the page layouts and charts, and adding "
+            "the live hosting link functionality in Streamlit, the assumption checks, PCA view and EDA pages. All code in "
+            "`dashboard/` is flagged as AI-assisted. We tested it by checking that every rebuilt model reproduces the notebook "
+            "outputs exactly (cluster sizes, silhouette, model comparison table, OLS R²/MAE, lineup tier table).")
 
 
 pg = st.navigation([
     st.Page(page_overview, title="Overview", icon="🏀", default=True),
+    st.Page(page_data, title="Data & Exploration", icon="🗂️", url_path="data"),
     st.Page(page_models, title="Models & Performance", icon="📈", url_path="models"),
     st.Page(page_team, title="Team Explorer", icon="🏟️", url_path="teams"),
     st.Page(page_players, title="Player Explorer", icon="⛹️", url_path="players"),
     st.Page(page_lab, title="Win Probability Lab", icon="🎛️", url_path="lab"),
+    st.Page(page_conclusions, title="Conclusions", icon="🏆", url_path="conclusions"),
 ])
 with st.sidebar:
     st.caption("DS 6021 · Fall 2026\n\nMatthew Balison · Spencer Crandall · Aidan Dowd · Jackson Haiz")
